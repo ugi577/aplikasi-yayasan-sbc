@@ -1,52 +1,76 @@
 'use client';
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '@/db';
 import { formatRp, formatTanggal } from '@/lib/utils';
 import ModalForm from '@/components/ModalForm';
+import TransaksiForm, { KATEGORI_LABELS, KATEGORI_BADGE } from '@/components/forms/TransaksiForm';
+import LaporanBulanan from '@/components/LaporanBulanan';
 import type { IKeuangan } from '@/types';
 
-const KATEGORI_LABELS: Record<IKeuangan['kategori'], string> = {
-  donasi: 'Donasi',
-  pembangunan: 'Pembangunan',
-  operasional: 'Operasional',
-  dakwah: 'Dakwah',
-};
+type TabUtama = 'transaksi' | 'laporan';
+type FilterJenis = 'semua' | 'masuk' | 'keluar';
 
-const emptyForm: Omit<IKeuangan, 'id'> = {
-  jenis: 'masuk',
-  kategori: 'donasi',
-  jumlah: 0,
-  tanggal: new Date().toISOString().slice(0, 10),
-  keterangan: '',
-  akun: 'Kas Utama',
-};
+const BULAN_NAMES = [
+  '', 'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
+  'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des',
+];
 
 export default function KeuanganPage() {
+  const now = new Date();
+  const [tabUtama, setTabUtama] = useState<TabUtama>('transaksi');
+  const [filterJenis, setFilterJenis] = useState<FilterJenis>('semua');
+  const [filterBulan, setFilterBulan] = useState(now.getMonth() + 1);
+  const [filterTahun, setFilterTahun] = useState(now.getFullYear());
   const [modalOpen, setModalOpen] = useState(false);
-  const [form, setForm] = useState<Omit<IKeuangan, 'id'>>(emptyForm);
-  const [saving, setSaving] = useState(false);
+  const [editData, setEditData] = useState<IKeuangan | undefined>(undefined);
 
-  const transaksi = useLiveQuery(
+  const transaksiAll = useLiveQuery(
     () => db.keuangan.orderBy('tanggal').reverse().toArray(),
     []
   );
 
-  const saldo =
-    transaksi?.reduce((acc, t) => (t.jenis === 'masuk' ? acc + t.jumlah : acc - t.jumlah), 0) ?? 0;
-  const totalMasuk =
-    transaksi?.filter((t) => t.jenis === 'masuk').reduce((a, t) => a + t.jumlah, 0) ?? 0;
-  const totalKeluar =
-    transaksi?.filter((t) => t.jenis === 'keluar').reduce((a, t) => a + t.jumlah, 0) ?? 0;
+  // Tahun yang tersedia dari data + tahun ini
+  const tahunList = useMemo(() => {
+    const years = new Set(
+      transaksiAll?.map((t) => parseInt(t.tanggal.slice(0, 4), 10)) ?? []
+    );
+    years.add(now.getFullYear());
+    return Array.from(years).sort((a, b) => b - a);
+  }, [transaksiAll]);
 
-  const handleSave = async () => {
-    if (!form.keterangan || form.jumlah <= 0) return;
-    setSaving(true);
-    await db.keuangan.add(form);
-    setSaving(false);
-    setModalOpen(false);
-    setForm(emptyForm);
+  // Filtered by period (used for both Transaksi list summary and Laporan)
+  const transaksiPeriode = useMemo(() => {
+    const prefix = `${filterTahun}-${String(filterBulan).padStart(2, '0')}`;
+    return (transaksiAll ?? []).filter((t) => t.tanggal.startsWith(prefix));
+  }, [transaksiAll, filterBulan, filterTahun]);
+
+  // Further filtered by jenis (for the list view only)
+  const transaksiTampil = useMemo(() => {
+    if (filterJenis === 'semua') return transaksiPeriode;
+    return transaksiPeriode.filter((t) => t.jenis === filterJenis);
+  }, [transaksiPeriode, filterJenis]);
+
+  // Summary numbers always reflect the period (not the jenis filter)
+  const totalMasuk = useMemo(
+    () => transaksiPeriode.filter((t) => t.jenis === 'masuk').reduce((a, t) => a + t.jumlah, 0),
+    [transaksiPeriode]
+  );
+  const totalKeluar = useMemo(
+    () => transaksiPeriode.filter((t) => t.jenis === 'keluar').reduce((a, t) => a + t.jumlah, 0),
+    [transaksiPeriode]
+  );
+  const saldo = totalMasuk - totalKeluar;
+
+  const openTambah = () => {
+    setEditData(undefined);
+    setModalOpen(true);
+  };
+
+  const openEdit = (t: IKeuangan) => {
+    setEditData(t);
+    setModalOpen(true);
   };
 
   const handleDelete = async (id: number) => {
@@ -54,166 +78,194 @@ export default function KeuanganPage() {
     await db.keuangan.delete(id);
   };
 
+  const handleModalClose = () => {
+    setModalOpen(false);
+    setEditData(undefined);
+  };
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
+      {/* Header */}
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-xl font-bold text-gray-900">Keuangan</h1>
-          <p className="text-gray-500 text-sm mt-0.5">Catatan pemasukan & pengeluaran</p>
+          <p className="text-gray-500 text-sm mt-0.5">Pemasukan & pengeluaran yayasan</p>
         </div>
         <button
-          onClick={() => setModalOpen(true)}
+          onClick={openTambah}
           className="bg-primary text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-primary/90 transition-colors"
         >
           + Tambah
         </button>
       </div>
 
-      {/* Summary */}
+      {/* Period filter */}
+      <div className="flex items-center gap-2">
+        <select
+          value={filterBulan}
+          onChange={(e) => setFilterBulan(Number(e.target.value))}
+          className="border border-gray-200 rounded-lg px-3 py-1.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-primary/20"
+        >
+          {BULAN_NAMES.slice(1).map((nama, i) => (
+            <option key={i + 1} value={i + 1}>{nama}</option>
+          ))}
+        </select>
+        <select
+          value={filterTahun}
+          onChange={(e) => setFilterTahun(Number(e.target.value))}
+          className="border border-gray-200 rounded-lg px-3 py-1.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-primary/20"
+        >
+          {tahunList.map((y) => (
+            <option key={y} value={y}>{y}</option>
+          ))}
+        </select>
+        {(filterBulan !== now.getMonth() + 1 || filterTahun !== now.getFullYear()) && (
+          <button
+            onClick={() => { setFilterBulan(now.getMonth() + 1); setFilterTahun(now.getFullYear()); }}
+            className="text-xs text-primary hover:underline"
+          >
+            Bulan ini
+          </button>
+        )}
+      </div>
+
+      {/* Summary bar */}
       <div className="grid grid-cols-3 gap-3">
         <div className="bg-white rounded-xl border border-gray-100 p-4 text-center">
+          <p className="text-xs text-gray-500 mb-1">Masuk</p>
+          <p className="font-bold text-sm text-primary">{formatRp(totalMasuk)}</p>
+        </div>
+        <div className="bg-white rounded-xl border border-gray-100 p-4 text-center">
+          <p className="text-xs text-gray-500 mb-1">Keluar</p>
+          <p className="font-bold text-sm text-danger">{formatRp(totalKeluar)}</p>
+        </div>
+        <div className={`rounded-xl border p-4 text-center ${saldo >= 0 ? 'bg-primary-light border-primary/20' : 'bg-red-50 border-red-100'}`}>
           <p className="text-xs text-gray-500 mb-1">Saldo</p>
-          <p className={`font-bold text-base ${saldo >= 0 ? 'text-primary' : 'text-danger'}`}>
+          <p className={`font-bold text-sm ${saldo >= 0 ? 'text-primary' : 'text-danger'}`}>
             {formatRp(saldo)}
           </p>
         </div>
-        <div className="bg-white rounded-xl border border-gray-100 p-4 text-center">
-          <p className="text-xs text-gray-500 mb-1">Total Masuk</p>
-          <p className="font-bold text-base text-primary">{formatRp(totalMasuk)}</p>
-        </div>
-        <div className="bg-white rounded-xl border border-gray-100 p-4 text-center">
-          <p className="text-xs text-gray-500 mb-1">Total Keluar</p>
-          <p className="font-bold text-base text-danger">{formatRp(totalKeluar)}</p>
-        </div>
       </div>
 
-      {/* Transaksi List */}
-      <div className="bg-white rounded-xl shadow-sm border border-gray-100">
-        <div className="divide-y divide-gray-50">
-          {transaksi?.length === 0 && (
-            <p className="p-8 text-gray-400 text-sm text-center">Belum ada transaksi</p>
-          )}
-          {transaksi?.map((t) => (
-            <div key={t.id} className="p-4 flex items-center gap-3">
-              <div
-                className={`w-9 h-9 rounded-full flex items-center justify-center text-sm flex-shrink-0 ${
-                  t.jenis === 'masuk' ? 'bg-primary-light' : 'bg-red-50'
+      {/* Tab utama */}
+      <div className="flex gap-1 bg-gray-100 rounded-lg p-1 w-fit">
+        {(['transaksi', 'laporan'] as TabUtama[]).map((t) => (
+          <button
+            key={t}
+            onClick={() => setTabUtama(t)}
+            className={`px-4 py-1.5 rounded-md text-sm font-medium transition-colors ${
+              tabUtama === t
+                ? 'bg-white text-gray-900 shadow-sm'
+                : 'text-gray-500 hover:text-gray-700'
+            }`}
+          >
+            {t === 'transaksi' ? 'Transaksi' : 'Laporan'}
+          </button>
+        ))}
+      </div>
+
+      {/* Tab: Transaksi */}
+      {tabUtama === 'transaksi' && (
+        <div className="space-y-3">
+          {/* Filter jenis */}
+          <div className="flex gap-1.5">
+            {(['semua', 'masuk', 'keluar'] as FilterJenis[]).map((j) => (
+              <button
+                key={j}
+                onClick={() => setFilterJenis(j)}
+                className={`px-3 py-1 rounded-full text-xs font-medium border transition-colors ${
+                  filterJenis === j
+                    ? j === 'masuk'
+                      ? 'bg-primary text-white border-primary'
+                      : j === 'keluar'
+                      ? 'bg-danger text-white border-danger'
+                      : 'bg-gray-800 text-white border-gray-800'
+                    : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'
                 }`}
               >
-                {t.jenis === 'masuk' ? '⬆️' : '⬇️'}
-              </div>
-              <div className="flex-1 min-w-0">
-                <p className="text-sm text-gray-900 font-medium truncate">{t.keterangan}</p>
-                <p className="text-xs text-gray-400">
-                  {formatTanggal(t.tanggal)} · {KATEGORI_LABELS[t.kategori]} · {t.akun}
-                </p>
-              </div>
-              <div className="text-right flex-shrink-0">
-                <p className={`text-sm font-semibold ${t.jenis === 'masuk' ? 'text-primary' : 'text-danger'}`}>
-                  {t.jenis === 'masuk' ? '+' : '-'}{formatRp(t.jumlah)}
-                </p>
-                <button
-                  onClick={() => handleDelete(t.id!)}
-                  className="text-xs text-gray-400 hover:text-danger transition-colors"
-                >
-                  hapus
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
+                {j === 'semua' ? 'Semua' : j === 'masuk' ? '⬆ Masuk' : '⬇ Keluar'}
+              </button>
+            ))}
+            <span className="ml-auto text-xs text-gray-400 self-center">
+              {transaksiTampil.length} transaksi
+            </span>
+          </div>
 
-      {/* Modal */}
-      <ModalForm isOpen={modalOpen} onClose={() => setModalOpen(false)} title="Tambah Transaksi">
-        <div className="space-y-4">
-          <div>
-            <label className="text-xs font-medium text-gray-700 block mb-1">Jenis</label>
-            <div className="flex gap-2">
-              {(['masuk', 'keluar'] as const).map((j) => (
-                <button
-                  key={j}
-                  onClick={() => setForm((f) => ({ ...f, jenis: j }))}
-                  className={`flex-1 py-2 rounded-lg text-sm font-medium border transition-colors ${
-                    form.jenis === j
-                      ? j === 'masuk'
-                        ? 'bg-primary text-white border-primary'
-                        : 'bg-danger text-white border-danger'
-                      : 'bg-white text-gray-600 border-gray-200'
-                  }`}
-                >
-                  {j === 'masuk' ? '⬆️ Masuk' : '⬇️ Keluar'}
-                </button>
+          {/* List transaksi */}
+          <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
+            <div className="divide-y divide-gray-50">
+              {transaksiTampil.length === 0 && (
+                <p className="p-8 text-gray-400 text-sm text-center">
+                  Tidak ada transaksi
+                </p>
+              )}
+              {transaksiTampil.map((t) => (
+                <div key={t.id} className="p-4 flex items-start gap-3">
+                  {/* Icon */}
+                  <div
+                    className={`w-9 h-9 rounded-full flex items-center justify-center text-base flex-shrink-0 mt-0.5 ${
+                      t.jenis === 'masuk' ? 'bg-emerald-50' : 'bg-red-50'
+                    }`}
+                  >
+                    {t.jenis === 'masuk' ? '⬆️' : '⬇️'}
+                  </div>
+
+                  {/* Info */}
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm text-gray-900 font-medium truncate">{t.keterangan}</p>
+                    <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                      <span className={`text-xs font-medium px-1.5 py-0.5 rounded-full ${KATEGORI_BADGE[t.kategori]}`}>
+                        {KATEGORI_LABELS[t.kategori]}
+                      </span>
+                      <span className="text-xs text-gray-400">
+                        {formatTanggal(t.tanggal)} · {t.akun}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Jumlah + actions */}
+                  <div className="text-right flex-shrink-0 space-y-1">
+                    <p className={`text-sm font-semibold ${t.jenis === 'masuk' ? 'text-primary' : 'text-danger'}`}>
+                      {t.jenis === 'masuk' ? '+' : '-'}{formatRp(t.jumlah)}
+                    </p>
+                    <div className="flex gap-2 justify-end">
+                      <button
+                        onClick={() => openEdit(t)}
+                        className="text-xs text-gray-400 hover:text-primary transition-colors"
+                      >
+                        edit
+                      </button>
+                      <button
+                        onClick={() => handleDelete(t.id!)}
+                        className="text-xs text-gray-400 hover:text-danger transition-colors"
+                      >
+                        hapus
+                      </button>
+                    </div>
+                  </div>
+                </div>
               ))}
             </div>
           </div>
-
-          <div>
-            <label className="text-xs font-medium text-gray-700 block mb-1">Kategori</label>
-            <select
-              value={form.kategori}
-              onChange={(e) => setForm((f) => ({ ...f, kategori: e.target.value as IKeuangan['kategori'] }))}
-              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/20"
-            >
-              {Object.entries(KATEGORI_LABELS).map(([k, v]) => (
-                <option key={k} value={k}>{v}</option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label className="text-xs font-medium text-gray-700 block mb-1">Jumlah (Rp)</label>
-            <input
-              type="number"
-              value={form.jumlah || ''}
-              onChange={(e) => setForm((f) => ({ ...f, jumlah: Number(e.target.value) }))}
-              placeholder="0"
-              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/20"
-            />
-          </div>
-
-          <div>
-            <label className="text-xs font-medium text-gray-700 block mb-1">Tanggal</label>
-            <input
-              type="date"
-              value={form.tanggal}
-              onChange={(e) => setForm((f) => ({ ...f, tanggal: e.target.value }))}
-              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/20"
-            />
-          </div>
-
-          <div>
-            <label className="text-xs font-medium text-gray-700 block mb-1">Keterangan</label>
-            <input
-              type="text"
-              value={form.keterangan}
-              onChange={(e) => setForm((f) => ({ ...f, keterangan: e.target.value }))}
-              placeholder="Deskripsi transaksi..."
-              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/20"
-            />
-          </div>
-
-          <div>
-            <label className="text-xs font-medium text-gray-700 block mb-1">Akun</label>
-            <select
-              value={form.akun}
-              onChange={(e) => setForm((f) => ({ ...f, akun: e.target.value }))}
-              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/20"
-            >
-              <option>Kas Utama</option>
-              <option>Rekening Bank</option>
-              <option>Kas Kecil</option>
-            </select>
-          </div>
-
-          <button
-            onClick={handleSave}
-            disabled={saving}
-            className="w-full bg-primary text-white py-2.5 rounded-lg text-sm font-medium hover:bg-primary/90 disabled:opacity-50 transition-colors"
-          >
-            {saving ? 'Menyimpan...' : 'Simpan Transaksi'}
-          </button>
         </div>
+      )}
+
+      {/* Tab: Laporan */}
+      {tabUtama === 'laporan' && (
+        <LaporanBulanan
+          transaksi={transaksiPeriode}
+          bulan={filterBulan}
+          tahun={filterTahun}
+        />
+      )}
+
+      {/* Modal tambah / edit */}
+      <ModalForm
+        isOpen={modalOpen}
+        onClose={handleModalClose}
+        title={editData ? 'Edit Transaksi' : 'Tambah Transaksi'}
+      >
+        <TransaksiForm editData={editData} onClose={handleModalClose} />
       </ModalForm>
     </div>
   );
