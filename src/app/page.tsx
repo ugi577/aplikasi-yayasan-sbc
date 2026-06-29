@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
+import Image from 'next/image';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '@/db';
 import { seedDatabase } from '@/db/seed';
@@ -29,9 +30,19 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-xl font-bold text-gray-900">Dashboard</h1>
-        <p className="text-gray-500 text-sm mt-0.5">Ringkasan aktivitas yayasan</p>
+      <div className="flex items-center gap-4">
+        <Image
+          src="/logo.png"
+          alt="Logo Yayasan SBC"
+          width={56}
+          height={56}
+          className="rounded-xl object-cover border-2 border-gray-100 shadow-sm flex-shrink-0"
+          priority
+        />
+        <div>
+          <h1 className="text-xl font-bold text-gray-900">Yayasan Sukses Berkah Ceria</h1>
+          <p className="text-gray-500 text-sm mt-0.5">Dashboard — Ringkasan aktivitas yayasan</p>
+        </div>
       </div>
 
       {/* Summary Cards */}

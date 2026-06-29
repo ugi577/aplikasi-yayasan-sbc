@@ -1,0 +1,8 @@
+{
+  "appId": "id.or.yayasan.sbc",
+  "appName": "Yayasan SBC",
+  "webDir": "out",
+  "server": {
+    "androidScheme": "https"
+  }
+}

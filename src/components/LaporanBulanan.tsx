@@ -1,7 +1,8 @@
 'use client';
 
+import { useCallback } from 'react';
 import type { IKeuangan } from '@/types';
-import { formatRp } from '@/lib/utils';
+import { formatRp, exportToCsv } from '@/lib/utils';
 import { KATEGORI_LABELS, KATEGORI_BADGE } from '@/components/forms/TransaksiForm';
 
 const BULAN_NAMES = [
@@ -36,13 +37,41 @@ export default function LaporanBulanan({ transaksi, bulan, tahun }: Props) {
     return { kategori: k, masuk, keluar };
   }).filter((k) => k.masuk > 0 || k.keluar > 0);
 
+  const handleExport = useCallback(() => {
+    const headers = ['Kategori', 'Masuk (Rp)', 'Keluar (Rp)', 'Net (Rp)'];
+    const rows = perKategori.map(({ kategori, masuk, keluar }) => [
+      KATEGORI_LABELS[kategori],
+      String(masuk),
+      String(keluar),
+      String(masuk - keluar),
+    ]);
+    // Add summary rows
+    rows.push(['TOTAL MASUK', String(totalMasuk), '', '']);
+    rows.push(['TOTAL KELUAR', '', String(totalKeluar), '']);
+    rows.push(['SALDO', '', '', String(saldo)]);
+    exportToCsv(
+      `laporan-${BULAN_NAMES[bulan]}-${tahun}.csv`,
+      headers,
+      rows
+    );
+  }, [perKategori, totalMasuk, totalKeluar, saldo, bulan, tahun]);
+
   return (
     <div className="space-y-4">
-      <div>
-        <h2 className="font-semibold text-gray-900">
-          Laporan {BULAN_NAMES[bulan]} {tahun}
-        </h2>
-        <p className="text-xs text-gray-400 mt-0.5">{transaksi.length} transaksi</p>
+      <div className="flex items-center justify-between">
+        <div>
+          <h2 className="font-semibold text-gray-900">
+            Laporan {BULAN_NAMES[bulan]} {tahun}
+          </h2>
+          <p className="text-xs text-gray-400 mt-0.5">{transaksi.length} transaksi</p>
+        </div>
+        <button
+          onClick={handleExport}
+          disabled={transaksi.length === 0}
+          className="px-3 py-1.5 rounded-lg text-xs font-medium border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+        >
+          📥 Export CSV
+        </button>
       </div>
 
       {/* Ringkasan periode */}

@@ -1,12 +1,13 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useMemo, useState, useCallback } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '@/db';
-import { formatRp, formatTanggal } from '@/lib/utils';
+import { formatRp, formatTanggal, exportToCsv } from '@/lib/utils';
 import ModalForm from '@/components/ModalForm';
 import TransaksiForm, { KATEGORI_LABELS, KATEGORI_BADGE } from '@/components/forms/TransaksiForm';
 import LaporanBulanan from '@/components/LaporanBulanan';
+import ConfirmDialog from '@/components/ConfirmDialog';
 import type { IKeuangan } from '@/types';
 
 type TabUtama = 'transaksi' | 'laporan';
@@ -25,6 +26,7 @@ export default function KeuanganPage() {
   const [filterTahun, setFilterTahun] = useState(now.getFullYear());
   const [modalOpen, setModalOpen] = useState(false);
   const [editData, setEditData] = useState<IKeuangan | undefined>(undefined);
+  const [deleteTarget, setDeleteTarget] = useState<IKeuangan | null>(null);
 
   const transaksiAll = useLiveQuery(
     () => db.keuangan.orderBy('tanggal').reverse().toArray(),
@@ -73,15 +75,37 @@ export default function KeuanganPage() {
     setModalOpen(true);
   };
 
-  const handleDelete = async (id: number) => {
-    if (!confirm('Hapus transaksi ini?')) return;
-    await db.keuangan.delete(id);
+  const handleDelete = async (t: IKeuangan) => {
+    setDeleteTarget(t);
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteTarget?.id) return;
+    await db.keuangan.delete(deleteTarget.id);
+    setDeleteTarget(null);
   };
 
   const handleModalClose = () => {
     setModalOpen(false);
     setEditData(undefined);
   };
+
+  const handleExport = useCallback(() => {
+    const headers = ['Tanggal', 'Jenis', 'Kategori', 'Jumlah', 'Keterangan', 'Akun'];
+    const rows = transaksiTampil.map((t) => [
+      t.tanggal,
+      t.jenis === 'masuk' ? 'Masuk' : 'Keluar',
+      KATEGORI_LABELS[t.kategori],
+      String(t.jumlah),
+      t.keterangan,
+      t.akun,
+    ]);
+    exportToCsv(
+      `transaksi-${filterTahun}-${String(filterBulan).padStart(2, '0')}.csv`,
+      headers,
+      rows
+    );
+  }, [transaksiTampil, filterBulan, filterTahun]);
 
   return (
     <div className="space-y-5">
@@ -189,6 +213,13 @@ export default function KeuanganPage() {
             <span className="ml-auto text-xs text-gray-400 self-center">
               {transaksiTampil.length} transaksi
             </span>
+            <button
+              onClick={handleExport}
+              disabled={transaksiTampil.length === 0}
+              className="px-3 py-1 rounded-full text-xs font-medium border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+            >
+              📥 CSV
+            </button>
           </div>
 
           {/* List transaksi */}
@@ -236,7 +267,7 @@ export default function KeuanganPage() {
                         edit
                       </button>
                       <button
-                        onClick={() => handleDelete(t.id!)}
+                        onClick={() => handleDelete(t)}
                         className="text-xs text-gray-400 hover:text-danger transition-colors"
                       >
                         hapus
@@ -267,6 +298,15 @@ export default function KeuanganPage() {
       >
         <TransaksiForm editData={editData} onClose={handleModalClose} />
       </ModalForm>
+
+      {/* Confirm Delete */}
+      <ConfirmDialog
+        isOpen={deleteTarget !== null}
+        title="Hapus Transaksi"
+        message={`Hapus transaksi "${deleteTarget?.keterangan}"?`}
+        onConfirm={confirmDelete}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   );
 }

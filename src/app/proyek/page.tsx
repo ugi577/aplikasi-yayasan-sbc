@@ -1,10 +1,11 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useMemo, useCallback } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '@/db';
-import { formatRp, formatTanggal } from '@/lib/utils';
+import { formatRp, formatTanggal, exportToCsv } from '@/lib/utils';
 import ModalForm from '@/components/ModalForm';
+import ConfirmDialog from '@/components/ConfirmDialog';
 import type { IProyek, ITahapan } from '@/types';
 
 const STATUS_LABELS: Record<IProyek['status'], string> = {
@@ -37,20 +38,93 @@ const emptyProyek: Omit<IProyek, 'id'> = {
 
 export default function ProyekPage() {
   const [modalOpen, setModalOpen] = useState(false);
-  const [selectedProyek, setSelectedProyek] = useState<IProyek | null>(null);
+  const [editingProyek, setEditingProyek] = useState<IProyek | null>(null);
   const [form, setForm] = useState<Omit<IProyek, 'id'>>(emptyProyek);
   const [saving, setSaving] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<IProyek | null>(null);
 
-  const proyek = useLiveQuery(() => db.proyek.toArray(), []);
+  // Search / filter
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'semua' | IProyek['status']>('semua');
+
+  const proyekAll = useLiveQuery(() => db.proyek.toArray(), []);
+
+  const proyek = useMemo(() => {
+    let list = proyekAll ?? [];
+    if (statusFilter !== 'semua') {
+      list = list.filter((p) => p.status === statusFilter);
+    }
+    if (search) {
+      const q = search.toLowerCase();
+      list = list.filter(
+        (p) =>
+          p.nama.toLowerCase().includes(q) ||
+          p.lokasi.toLowerCase().includes(q)
+      );
+    }
+    return list;
+  }, [proyekAll, statusFilter, search]);
+
+  const openTambah = () => {
+    setEditingProyek(null);
+    setForm(emptyProyek);
+    setModalOpen(true);
+  };
+
+  const openEdit = (p: IProyek) => {
+    setEditingProyek(p);
+    setForm({
+      nama: p.nama,
+      lokasi: p.lokasi,
+      anggaranTotal: p.anggaranTotal,
+      realisasi: p.realisasi,
+      progress: p.progress,
+      status: p.status,
+      tahapan: p.tahapan.map((t) => ({ ...t })),
+      mulai: p.mulai,
+      target: p.target,
+    });
+    setModalOpen(true);
+  };
 
   const handleSave = async () => {
     if (!form.nama || !form.target) return;
     setSaving(true);
-    await db.proyek.add(form);
+    if (editingProyek?.id !== undefined) {
+      await db.proyek.update(editingProyek.id, form);
+    } else {
+      await db.proyek.add(form);
+    }
     setSaving(false);
     setModalOpen(false);
+    setEditingProyek(null);
     setForm(emptyProyek);
   };
+
+  const handleDelete = (p: IProyek) => {
+    setDeleteTarget(p);
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteTarget?.id) return;
+    await db.proyek.delete(deleteTarget.id);
+    setDeleteTarget(null);
+  };
+
+  const handleExport = useCallback(() => {
+    const headers = ['Nama Proyek', 'Lokasi', 'Status', 'Progress (%)', 'Realisasi (Rp)', 'Anggaran (Rp)', 'Mulai', 'Target'];
+    const rows = proyek.map((p) => [
+      p.nama,
+      p.lokasi,
+      STATUS_LABELS[p.status],
+      String(p.progress),
+      String(p.realisasi),
+      String(p.anggaranTotal),
+      p.mulai ?? '-',
+      p.target,
+    ]);
+    exportToCsv('data-proyek.csv', headers, rows);
+  }, [proyek]);
 
   const updateTahapan = (index: number, field: keyof ITahapan, value: string | number) => {
     setForm((f) => {
@@ -67,6 +141,13 @@ export default function ProyekPage() {
     }));
   };
 
+  const removeTahapan = (index: number) => {
+    setForm((f) => ({
+      ...f,
+      tahapan: f.tahapan.filter((_, i) => i !== index),
+    }));
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
@@ -75,10 +156,49 @@ export default function ProyekPage() {
           <p className="text-gray-500 text-sm mt-0.5">Monitoring proyek pembangunan</p>
         </div>
         <button
-          onClick={() => setModalOpen(true)}
+          onClick={openTambah}
           className="bg-primary text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-primary/90 transition-colors"
         >
           + Tambah
+        </button>
+      </div>
+
+      {/* Search + Filter + Export */}
+      <div className="flex gap-2">
+        <div className="relative flex-1">
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Cari proyek (nama, lokasi)..."
+            className="w-full border border-gray-200 rounded-lg pl-9 pr-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/20"
+          />
+          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm">🔍</span>
+          {search && (
+            <button
+              onClick={() => setSearch('')}
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 text-xs"
+            >
+              ✕
+            </button>
+          )}
+        </div>
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
+          className="border border-gray-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-primary/20"
+        >
+          <option value="semua">Semua Status</option>
+          <option value="berjalan">Berjalan</option>
+          <option value="rencana">Rencana</option>
+          <option value="selesai">Selesai</option>
+        </select>
+        <button
+          onClick={handleExport}
+          disabled={proyek.length === 0}
+          className="px-3 py-1.5 rounded-lg text-xs font-medium border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+        >
+          📥 CSV
         </button>
       </div>
 
@@ -86,7 +206,11 @@ export default function ProyekPage() {
       <div className="space-y-4">
         {proyek?.length === 0 && (
           <div className="bg-white rounded-xl border border-gray-100 p-8 text-center">
-            <p className="text-gray-400 text-sm">Belum ada proyek</p>
+            <p className="text-gray-400 text-sm">
+              {search || statusFilter !== 'semua'
+                ? 'Tidak ada proyek yang cocok'
+                : 'Belum ada proyek'}
+            </p>
           </div>
         )}
         {proyek?.map((p) => (
@@ -97,21 +221,35 @@ export default function ProyekPage() {
             {/* Header */}
             <div className="p-4 border-b border-gray-50">
               <div className="flex items-start justify-between gap-2">
-                <div>
+                <div className="flex-1 min-w-0">
                   <h3 className="font-semibold text-gray-900">{p.nama}</h3>
                   <p className="text-xs text-gray-400 mt-0.5">📍 {p.lokasi}</p>
                 </div>
-                <span
-                  className={`text-xs font-medium px-2.5 py-1 rounded-full flex-shrink-0 ${
-                    p.status === 'berjalan'
-                      ? 'bg-primary-light text-primary'
-                      : p.status === 'selesai'
-                      ? 'bg-blue-100 text-blue-700'
-                      : 'bg-gray-100 text-gray-600'
-                  }`}
-                >
-                  {STATUS_LABELS[p.status]}
-                </span>
+                <div className="flex items-center gap-2 flex-shrink-0">
+                  <span
+                    className={`text-xs font-medium px-2.5 py-1 rounded-full ${
+                      p.status === 'berjalan'
+                        ? 'bg-primary-light text-primary'
+                        : p.status === 'selesai'
+                        ? 'bg-blue-100 text-blue-700'
+                        : 'bg-gray-100 text-gray-600'
+                    }`}
+                  >
+                    {STATUS_LABELS[p.status]}
+                  </span>
+                  <button
+                    onClick={() => openEdit(p)}
+                    className="text-xs text-gray-400 hover:text-primary transition-colors"
+                  >
+                    edit
+                  </button>
+                  <button
+                    onClick={() => handleDelete(p)}
+                    className="text-xs text-gray-400 hover:text-danger transition-colors"
+                  >
+                    hapus
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -177,8 +315,21 @@ export default function ProyekPage() {
         ))}
       </div>
 
+      {/* Confirm Delete */}
+      <ConfirmDialog
+        isOpen={deleteTarget !== null}
+        title="Hapus Proyek"
+        message={`Hapus proyek "${deleteTarget?.nama}"?`}
+        onConfirm={confirmDelete}
+        onCancel={() => setDeleteTarget(null)}
+      />
+
       {/* Modal */}
-      <ModalForm isOpen={modalOpen} onClose={() => setModalOpen(false)} title="Tambah Proyek">
+      <ModalForm
+        isOpen={modalOpen}
+        onClose={() => { setModalOpen(false); setEditingProyek(null); }}
+        title={editingProyek ? 'Edit Proyek' : 'Tambah Proyek'}
+      >
         <div className="space-y-4">
           <div>
             <label className="text-xs font-medium text-gray-700 block mb-1">Nama Proyek</label>
@@ -275,6 +426,13 @@ export default function ProyekPage() {
                       <option key={k} value={k}>{v}</option>
                     ))}
                   </select>
+                  <button
+                    onClick={() => removeTahapan(i)}
+                    className="text-xs text-gray-400 hover:text-danger transition-colors flex-shrink-0"
+                    title="Hapus tahapan"
+                  >
+                    ✕
+                  </button>
                 </div>
               ))}
             </div>
@@ -285,7 +443,7 @@ export default function ProyekPage() {
             disabled={saving}
             className="w-full bg-primary text-white py-2.5 rounded-lg text-sm font-medium hover:bg-primary/90 disabled:opacity-50 transition-colors"
           >
-            {saving ? 'Menyimpan...' : 'Simpan Proyek'}
+            {saving ? 'Menyimpan...' : editingProyek ? 'Simpan Perubahan' : 'Simpan Proyek'}
           </button>
         </div>
       </ModalForm>

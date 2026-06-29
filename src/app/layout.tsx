@@ -3,8 +3,12 @@ import './globals.css';
 import ClientLayout from '@/components/ClientLayout';
 
 export const metadata: Metadata = {
-  title: 'Aplikasi Yayasan Sukses Berkah Ceria',
+  title: 'Yayasan Sukses Berkah Ceria — Towuti',
   description: 'Aplikasi manajemen yayasan domisili Towuti, Luwu Timur',
+  icons: {
+    icon: '/logo.png',
+    apple: '/logo.png',
+  },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 
 const navItems = [
@@ -40,11 +41,23 @@ export default function Sidebar({ isOpen, onClose }: SidebarProps) {
       >
         {/* Logo / Brand */}
         <div className="p-5 border-b border-white/10">
-          <h1 className="text-white font-bold text-sm leading-tight">
-            Yayasan<br />
-            <span className="text-primary-muted text-base">Sukses Berkah Ceria</span>
-          </h1>
-          <p className="text-white/50 text-xs mt-1">Towuti, Luwu Timur</p>
+          <div className="flex items-center gap-3">
+            <Image
+              src="/logo.png"
+              alt="Logo Yayasan SBC"
+              width={44}
+              height={44}
+              className="rounded-xl object-cover border-2 border-white/20 shadow-md flex-shrink-0"
+              priority
+            />
+            <div>
+              <h1 className="text-white font-bold text-sm leading-tight">
+                Yayasan<br />
+                <span className="text-primary-muted text-base">Sukses Berkah Ceria</span>
+              </h1>
+              <p className="text-white/50 text-xs mt-1">Towuti, Luwu Timur</p>
+            </div>
+          </div>
         </div>
 
         {/* Navigation */}
